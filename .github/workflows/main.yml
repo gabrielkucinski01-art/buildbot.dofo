@@ -1,4 +1,5 @@
-name: BuildBot Fabric 1.21.4 FIX 2
+
+name: BuildBot Fabric 1.21.4
 
 on:
   workflow_dispatch:
@@ -11,13 +12,9 @@ permissions:
 
 jobs:
   build:
-    name: Compile BuildBot
+    name: Build BuildBot
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
-    defaults:
-      run:
-        working-directory: BuildBot
 
     steps:
       - name: Checkout
@@ -35,25 +32,65 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Check BuildBot files
+      - name: Check BuildBot directory
+        shell: bash
         run: |
-          echo "Checking BuildBot..."
-          ls -la
-          test -f settings.gradle
-          test -f build.gradle
-          test -f gradle.properties
-          test -f src/main/resources/fabric.mod.json
-          echo "Files found!"
+          echo "Checking project..."
+          ls -la BuildBot
+          test -f BuildBot/build.gradle
+          test -f BuildBot/settings.gradle
+          test -f BuildBot/gradle.properties
+          test -f BuildBot/src/main/resources/fabric.mod.json
+
+      - name: Fix Identifier errors
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          file = Path("BuildBot/src/main/java/pl/buildbot/BuildBot.java")
+          code = file.read_text(encoding="utf-8")
+
+          imp = "import net.minecraft.util.Identifier;"
+
+          if imp not in code:
+              lines = code.splitlines()
+              index = next(
+                  i for i, line in enumerate(lines)
+                  if line.startswith("package ")
+              )
+              lines.insert(index + 1, "")
+              lines.insert(index + 2, imp)
+              file.write_text(
+                  "\n".join(lines) + "\n",
+                  encoding="utf-8"
+              )
+
+          print("Identifier import added or already exists.")
+          PY
 
       - name: Build BuildBot
+        working-directory: BuildBot
         run: gradle --no-daemon clean build
 
       - name: Verify JAR
+        shell: bash
         run: |
           echo "Checking JAR..."
-          ls -lah build/libs/
-          JAR=$(find build/libs -maxdepth 1 -name '*.jar' ! -name '*-sources.jar' | head -n 1)
-          test -n "$JAR"
+          ls -lah BuildBot/build/libs/
+
+          JAR=$(find BuildBot/build/libs \
+            -maxdepth 1 \
+            -type f \
+            -name '*.jar' \
+            ! -name '*-sources.jar' \
+            | head -n 1)
+
+          if [ -z "$JAR" ]; then
+            echo "ERROR: JAR not generated!"
+            exit 1
+          fi
+
           echo "SUCCESS: $JAR"
 
       - name: Upload BuildBot JAR
